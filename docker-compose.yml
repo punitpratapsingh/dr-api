@@ -1,0 +1,119 @@
+version: '3.8'
+
+services:
+  # API Service
+  api:
+    build:
+      context: .
+      target: production
+    container_name: dr_screening_api
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./uploads:/app/uploads
+      - ./outputs:/app/outputs
+      - ./logs:/app/logs
+    environment:
+      - DEVICE=cpu  # Change to 'cuda' if GPU available
+      - DEBUG=False
+      - WORKERS=4
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # Development Service
+  dev:
+    build:
+      context: .
+      target: development
+    container_name: dr_screening_dev
+    ports:
+      - "8001:8000"
+    volumes:
+      - .:/app
+    environment:
+      - DEVICE=cpu
+      - DEBUG=True
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+    profiles:
+      - dev
+
+  # Training Service
+  training:
+    build:
+      context: .
+      target: training
+    container_name: dr_screening_training
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./logs:/app/logs
+    environment:
+      - DEVICE=cuda  # Requires GPU
+    runtime: nvidia  # Requires NVIDIA Docker runtime
+    command: >
+      python train.py
+      --data_dir /app/data
+      --image_dir /app/data/train
+      --batch_size 8
+      --epochs 50
+      --use_lora
+      --use_weighted_sampler
+    profiles:
+      - training
+
+  # Jupyter Notebook for experiments
+  notebook:
+    build:
+      context: .
+      target: development
+    container_name: dr_screening_notebook
+    ports:
+      - "8888:8888"
+    volumes:
+      - .:/app
+    environment:
+      - DEVICE=cpu
+    command: jupyter notebook --ip=0.0.0.0 --port=8888 --no-browser --allow-root
+    profiles:
+      - notebook
+
+  # Optional: PostgreSQL for storing predictions
+  database:
+    image: postgres:15-alpine
+    container_name: dr_screening_db
+    environment:
+      - POSTGRES_USER=druser
+      - POSTGRES_PASSWORD=drpassword
+      - POSTGRES_DB=drscreening
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    profiles:
+      - database
+
+  # Optional: Redis for caching
+  redis:
+    image: redis:7-alpine
+    container_name: dr_screening_redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    profiles:
+      - cache
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  default:
+    name: dr_screening_network
